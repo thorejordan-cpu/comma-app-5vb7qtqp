@@ -470,14 +470,15 @@ export function App() {
           footer="Your brief is private to your signed-in Comma account. Check-offs stay in this app and never change your Apple apps."
         >
           <p className="text-body">
-            The Comma daily assistant reads Mail, Calendar, Reminders and Notes
-            on your Mac, then delivers a private daily brief for this app to
-            collect.
+            The Comma daily assistant reads your connected mail and calendar,
+            plus Reminders and Notes when available, then delivers a private
+            daily brief for this app to collect.
           </p>
           <p className="mt-3 text-body">
-            Link these sources in Comma on your Mac and keep the daily assistant
-            enabled. Open Delivery to see your connection and delivery path.
-            Refresh to check for a new brief.
+            Connect mail and calendar in Comma and keep the daily assistant
+            enabled. Reminders and Notes need a supported Mac connection. Open
+            Delivery to see your connection and delivery path. Refresh to check
+            for a new brief.
           </p>
         </ListSection>
       </>

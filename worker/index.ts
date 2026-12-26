@@ -50,6 +50,15 @@ export default {
       encodeURIComponent("members/" + viewer + "/" + suffix);
     try {
       if (path === "/briefs/pull") {
+        // Operational metadata only: never log credentials or brief contents.
+        console.info(
+          "Daily delivery check",
+          JSON.stringify({
+            viewer_id: viewer,
+            path: deliveryPath(viewer),
+            configured: Boolean(env.GITHUB_BRIEFS_TOKEN),
+          }),
+        );
         if (request.method !== "POST") return json({ error: "Use POST" }, 405);
         if (!env.GITHUB_BRIEFS_TOKEN)
           return json(
