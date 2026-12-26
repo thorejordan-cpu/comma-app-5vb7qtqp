@@ -1,6 +1,1 @@
-{
-  "name": "My Comma app",
-  "description": "A small app that runs inside Comma.",
-  "capabilities": ["identity.basic"],
-  "storage": ["user", "device"]
-}
+{"name":"Next Steps","description":"A calm daily brief from Mail, Calendar, Reminders and Notes.","icon":"icon.svg","cover":"cover.jpg","capabilities":[],"storage":["user"],"backend":{"entry":"worker/index.ts","egress":[],"secrets":["BRIEF_SYNC_TOKEN"]}}
