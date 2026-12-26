@@ -82,3 +82,63 @@ test("sync validates, upserts by date, isolates members, and refuses unauthorise
     (await worker.fetch(req("/briefs/sync", "thore", b), env)).status,
   ).toBe(503);
 });
+
+test("GitHub pull uses a host-derived path, validates before saving and preserves prior data on failure", async () => {
+  const { env, store } = environment();
+  env.GITHUB_BRIEFS_TOKEN = "read-only-test-token";
+  const b = sampleBrief();
+  let upstream = Response.json(b);
+  const calls: { url: string; init?: RequestInit }[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    calls.push({ url: String(input), init });
+    return upstream;
+  };
+  const post = (viewer = "thore") =>
+    new Request("https://app.invalid/briefs/pull", {
+      method: "POST",
+      headers: { "x-comma-viewer": viewer },
+    });
+  try {
+    expect((await worker.fetch(post(), env)).status).toBe(200);
+    expect(calls[0]?.url).toBe(
+      "https://api.github.com/repos/thorejordan-cpu/comma-app-5vb7qtqp/contents/daily-briefs/thore/latest.json?ref=main",
+    );
+    expect(calls[0]?.init?.redirect).toBe("error");
+    expect(calls[0]?.init?.headers).toMatchObject({
+      Authorization: "Bearer read-only-test-token",
+      Accept: "application/vnd.github.raw+json",
+    });
+    expect(store.size).toBe(1);
+    upstream = Response.json({ wrong: true });
+    expect((await worker.fetch(post(), env)).status).toBe(422);
+    expect(
+      await (await worker.fetch(req("/briefs/latest"), env)).json(),
+    ).toMatchObject({ brief: { summary: b.summary } });
+    upstream = new Response("", { status: 404 });
+    expect((await worker.fetch(post(), env)).status).toBe(404);
+    upstream = new Response("", { status: 403 });
+    expect((await worker.fetch(post(), env)).status).toBe(502);
+    upstream = new Response("a".repeat(512 * 1024 + 1));
+    expect((await worker.fetch(post(), env)).status).toBe(422);
+    upstream = Response.json(b);
+    await worker.fetch(post("another-member"), env);
+    expect(calls.at(-1)?.url).toContain(
+      "/daily-briefs/another-member/latest.json",
+    );
+    delete env.GITHUB_BRIEFS_TOKEN;
+    const count = calls.length;
+    expect((await worker.fetch(post(), env)).status).toBe(503);
+    expect(calls.length).toBe(count);
+    const info = (await (
+      await worker.fetch(req("/briefs/identity"), env)
+    ).json()) as { delivery: { path: string; configured: boolean } };
+    expect(info.delivery).toMatchObject({
+      path: "daily-briefs/thore/latest.json",
+      configured: false,
+    });
+    expect(JSON.stringify(info)).not.toContain("read-only-test-token");
+  } finally {
+    globalThis.fetch = original;
+  }
+});

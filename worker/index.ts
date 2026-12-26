@@ -1,3 +1,10 @@
+import {
+  deliveryBranch,
+  deliveryRepository,
+  deliveryPath,
+  pullBrief,
+  DeliveryError,
+} from "./github";
 import { validateBrief, berlinDate } from "../src/lib/brief";
 interface StorageStub {
   fetch(input: string, init?: RequestInit): Promise<Response>;
@@ -5,13 +12,21 @@ interface StorageStub {
 export interface Env {
   STORAGE: { idFromName(name: string): unknown; get(id: unknown): StorageStub };
   BRIEF_SYNC_TOKEN?: string;
+  GITHUB_BRIEFS_TOKEN?: string;
 }
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const path = new URL(request.url).pathname;
-    if (!["/briefs/sync", "/briefs/latest", "/briefs/identity"].includes(path))
+    if (
+      ![
+        "/briefs/sync",
+        "/briefs/latest",
+        "/briefs/identity",
+        "/briefs/pull",
+      ].includes(path)
+    )
       return json({ error: "not_found" }, 404);
     const viewer = request.headers.get("x-comma-viewer");
     // The host supplies this ID. A bearer credential never chooses another member.
@@ -19,13 +34,46 @@ export default {
       return json({ error: "A signed-in Comma viewer is required" }, 401);
     if (path === "/briefs/identity")
       return request.method === "GET"
-        ? json({ viewer_id: viewer })
+        ? json({
+            viewer_id: viewer,
+            delivery: {
+              repository: deliveryRepository,
+              branch: deliveryBranch,
+              path: deliveryPath(viewer),
+              configured: Boolean(env.GITHUB_BRIEFS_TOKEN),
+            },
+          })
         : json({ error: "Use GET" }, 405);
     const db = env.STORAGE.get(env.STORAGE.idFromName("app"));
     const key = (suffix: string) =>
       "https://storage/kv/" +
       encodeURIComponent("members/" + viewer + "/" + suffix);
     try {
+      if (path === "/briefs/pull") {
+        if (request.method !== "POST") return json({ error: "Use POST" }, 405);
+        if (!env.GITHUB_BRIEFS_TOKEN)
+          return json(
+            {
+              error:
+                "Daily delivery is not connected yet. Open Sources → Delivery for setup.",
+              code: "not_configured",
+            },
+            503,
+          );
+        try {
+          const brief = await pullBrief(viewer, env.GITHUB_BRIEFS_TOKEN);
+          const saved = await db.fetch(key("briefs/" + brief.date), {
+            method: "PUT",
+            body: JSON.stringify(brief),
+          });
+          if (!saved.ok) throw new Error("Brief could not be saved");
+          return json({ ok: true, date: brief.date });
+        } catch (e) {
+          if (e instanceof DeliveryError)
+            return json({ error: e.message, code: e.code }, e.status);
+          throw e;
+        }
+      }
       if (path === "/briefs/latest") {
         if (request.method !== "GET") return json({ error: "Use GET" }, 405);
         // ISO day keys sort lexically. Future briefs never hide today's brief.

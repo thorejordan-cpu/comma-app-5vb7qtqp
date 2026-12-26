@@ -7,7 +7,7 @@
   "storage": ["user"],
   "backend": {
     "entry": "worker/index.ts",
-    "egress": [],
-    "secrets": ["BRIEF_SYNC_TOKEN"]
+    "egress": ["api.github.com"],
+    "secrets": ["BRIEF_SYNC_TOKEN", "GITHUB_BRIEFS_TOKEN"]
   }
 }

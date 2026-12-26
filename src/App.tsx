@@ -12,6 +12,7 @@ import {
   Unplug,
   ListChecks,
 } from "lucide-react";
+import { DeliverySheet } from "./components/delivery";
 import { AppShell } from "./components/navigation";
 import { Screen } from "./components/screen";
 import { List, ListItem, ListSection } from "./components/list";
@@ -62,6 +63,9 @@ export function App() {
     [saving, setSaving] = useState(false),
     [checkError, setCheckError] = useState<string | null>(null);
   const [today, setToday] = useState(berlinDate());
+  const [deliveryOpen, setDeliveryOpen] = useState(false);
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   const [checkReload, setCheckReload] = useState(0);
   useEffect(() => {
     const id = setInterval(() => setToday(berlinDate()), 60000);
@@ -69,12 +73,29 @@ export function App() {
   }, []);
   const reload = useCallback(async () => {
     setError(null);
+    setRefreshing(true);
     setCheckReload((n) => n + 1);
     try {
       // The standalone development mock has no worker. Production always reads the worker.
       if (import.meta.env.DEV && !comma.supports("backend.fetch")) {
         setBrief(null);
         return;
+      }
+      try {
+        const delivery = await comma.backend.fetch("/briefs/pull", {
+          method: "POST",
+        });
+        const result = (await delivery.json()) as { error?: string };
+        setSyncMessage(
+          delivery.ok
+            ? null
+            : result.error ||
+                "Daily delivery could not be checked. Showing your saved brief.",
+        );
+      } catch {
+        setSyncMessage(
+          "Daily delivery could not be checked. Showing your saved brief.",
+        );
       }
       const response = await comma.backend.fetch("/briefs/latest");
       if (response.status === 501 && import.meta.env.DEV) {
@@ -94,13 +115,14 @@ export function App() {
       );
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
   useEffect(() => {
     void reload();
     const focus = () => void reload();
     window.addEventListener("focus", focus);
-    const id = setInterval(focus, 60000);
+    const id = setInterval(focus, 300000);
     return () => {
       window.removeEventListener("focus", focus);
       clearInterval(id);
@@ -143,14 +165,19 @@ export function App() {
       variant="ghost"
       size="icon"
       aria-label="Refresh brief"
+      disabled={refreshing}
       onClick={() => void reload()}
     >
       <RefreshCw className="size-5" />
     </Button>
   );
-  function frame(title: string, children: ReactNode) {
+  function frame(
+    title: string,
+    children: ReactNode,
+    actions: ReactNode = refresh,
+  ) {
     return (
-      <Screen title={title} actions={refresh}>
+      <Screen title={title} actions={actions}>
         {loading ? (
           <LoadingList />
         ) : error ? (
@@ -231,6 +258,11 @@ export function App() {
             {isSample ? " · Sample data" : ""}
           </p>
         </div>
+        {syncMessage ? (
+          <p role="status" className="text-footnote text-muted-foreground">
+            {syncMessage}
+          </p>
+        ) : null}
         <ListSection
           header={
             <span className="flex justify-between">
@@ -439,40 +471,55 @@ export function App() {
         >
           <p className="text-body">
             The Comma daily assistant reads Mail, Calendar, Reminders and Notes
-            on your Mac, then sends a daily brief here.
+            on your Mac, then delivers a private daily brief for this app to
+            collect.
           </p>
           <p className="mt-3 text-body">
             Link these sources in Comma on your Mac and keep the daily assistant
-            enabled. Refresh to check for a new brief.
+            enabled. Open Delivery to see your connection and delivery path.
+            Refresh to check for a new brief.
           </p>
         </ListSection>
       </>
     ),
+    <div className="flex gap-2">
+      <Button variant="ghost" onClick={() => setDeliveryOpen(true)}>
+        Delivery
+      </Button>
+      {refresh}
+    </div>,
   );
   return (
-    <AppShell
-      destinations={[
-        { id: "today", title: "Today", icon: <Sun />, root: todayScreen },
-        {
-          id: "timeline",
-          title: "Timeline",
-          icon: <Clock3 />,
-          root: timelineScreen,
-        },
-        {
-          id: "inbox",
-          title: "Inbox & Notes",
-          icon: <Inbox />,
-          root: inboxScreen,
-        },
-        {
-          id: "sources",
-          title: "Sources",
-          icon: <Unplug />,
-          root: sourceScreen,
-        },
-      ]}
-    />
+    <>
+      <AppShell
+        destinations={[
+          { id: "today", title: "Today", icon: <Sun />, root: todayScreen },
+          {
+            id: "timeline",
+            title: "Timeline",
+            icon: <Clock3 />,
+            root: timelineScreen,
+          },
+          {
+            id: "inbox",
+            title: "Inbox & Notes",
+            icon: <Inbox />,
+            root: inboxScreen,
+          },
+          {
+            id: "sources",
+            title: "Sources",
+            icon: <Unplug />,
+            root: sourceScreen,
+          },
+        ]}
+      />
+      <DeliverySheet
+        open={deliveryOpen}
+        onClose={() => setDeliveryOpen(false)}
+        onRefresh={() => void reload()}
+      />
+    </>
   );
 }
 function DayTimeline({ brief }: { brief: Brief }) {
