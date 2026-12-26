@@ -1,39 +1,107 @@
-import { validateBrief, berlinDate } from '../src/lib/brief';
-interface StorageStub { fetch(input:string,init?:RequestInit):Promise<Response> }
-export interface Env { STORAGE:{idFromName(name:string):unknown;get(id:unknown):StorageStub}; BRIEF_SYNC_TOKEN?:string }
-const json=(body:unknown,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}});
-export default {async fetch(request:Request,env:Env):Promise<Response>{
- const path=new URL(request.url).pathname;
- if(!['/briefs/sync','/briefs/latest','/briefs/identity'].includes(path))return json({error:'not_found'},404);
- const viewer=request.headers.get('x-comma-viewer');
- // The host supplies this ID. A bearer credential never chooses another member.
- if(!viewer||viewer==='anonymous')return json({error:'A signed-in Comma viewer is required'},401);
- if(path==='/briefs/identity')return request.method==='GET'?json({viewer_id:viewer}):json({error:'Use GET'},405);
- const db=env.STORAGE.get(env.STORAGE.idFromName('app'));
- const key=(suffix:string)=>'https://storage/kv/'+encodeURIComponent('members/'+viewer+'/'+suffix);
- try {
- if(path==='/briefs/latest'){
-  if(request.method!=='GET')return json({error:'Use GET'},405);
-  // ISO day keys sort lexically. Future briefs never hide today's brief.
-  const result=await db.fetch('https://storage/kv?prefix='+encodeURIComponent('members/'+viewer+'/briefs/')+'&limit=1000');
-  if(!result.ok)throw new Error('Storage unavailable');
-  const data=await result.json() as {items:{key:string;value?:unknown}[];has_more?:boolean};
-  // Page through the documented KV API.
-  let items=data.items; let more=data.has_more;
-  while(more && items.length){const next=await db.fetch('https://storage/kv?prefix='+encodeURIComponent('members/'+viewer+'/briefs/')+'&after='+encodeURIComponent(items.at(-1)!.key)+'&limit=1000');if(!next.ok)throw new Error('Storage unavailable');const p=await next.json() as typeof data;items=items.concat(p.items);more=p.has_more;}
-  const latest=items.filter(i=>i.key.split('/').at(-1)!<=berlinDate()).sort((a,b)=>b.key.localeCompare(a.key))[0];
-  if(!latest)return json({brief:null});
-  const stored=await db.fetch('https://storage/kv/'+encodeURIComponent(latest.key)); if(!stored.ok)throw new Error('Stored brief unavailable');
-  const body=await stored.json() as {value:unknown};return json({brief:validateBrief(body.value)});
- }
- if(request.method!=='PUT')return json({error:'Use PUT'},405);
- if(!env.BRIEF_SYNC_TOKEN)return json({error:'Sync is not configured: owner must set BRIEF_SYNC_TOKEN'},503);
- if(request.headers.get('authorization')!=='Bearer '+env.BRIEF_SYNC_TOKEN)return json({error:'Invalid bearer token'},401);
- if(!request.headers.get('content-type')?.includes('application/json'))return json({error:'Use Content-Type: application/json'},415);
- const body=await request.text();if(new TextEncoder().encode(body).length>512*1024)return json({error:'Brief exceeds 512 KiB'},413);
- let brief;try{brief=validateBrief(JSON.parse(body));}catch(e){return json({error:e instanceof Error?e.message:'Invalid JSON'},400);}
- const saved=await db.fetch(key('briefs/'+brief.date),{method:'PUT',body:JSON.stringify(brief)});
- if(!saved.ok)throw new Error('Brief could not be saved');
- return json({ok:true,date:brief.date,viewer_id:viewer});
- }catch{return json({error:'The stored brief could not be read or saved. Try again.'},500);}
-}};
+import { validateBrief, berlinDate } from "../src/lib/brief";
+interface StorageStub {
+  fetch(input: string, init?: RequestInit): Promise<Response>;
+}
+export interface Env {
+  STORAGE: { idFromName(name: string): unknown; get(id: unknown): StorageStub };
+  BRIEF_SYNC_TOKEN?: string;
+}
+const json = (body: unknown, status = 200) =>
+  Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    if (!["/briefs/sync", "/briefs/latest", "/briefs/identity"].includes(path))
+      return json({ error: "not_found" }, 404);
+    const viewer = request.headers.get("x-comma-viewer");
+    // The host supplies this ID. A bearer credential never chooses another member.
+    if (!viewer || viewer === "anonymous")
+      return json({ error: "A signed-in Comma viewer is required" }, 401);
+    if (path === "/briefs/identity")
+      return request.method === "GET"
+        ? json({ viewer_id: viewer })
+        : json({ error: "Use GET" }, 405);
+    const db = env.STORAGE.get(env.STORAGE.idFromName("app"));
+    const key = (suffix: string) =>
+      "https://storage/kv/" +
+      encodeURIComponent("members/" + viewer + "/" + suffix);
+    try {
+      if (path === "/briefs/latest") {
+        if (request.method !== "GET") return json({ error: "Use GET" }, 405);
+        // ISO day keys sort lexically. Future briefs never hide today's brief.
+        const result = await db.fetch(
+          "https://storage/kv?prefix=" +
+            encodeURIComponent("members/" + viewer + "/briefs/") +
+            "&limit=1000",
+        );
+        if (!result.ok) throw new Error("Storage unavailable");
+        const data = (await result.json()) as {
+          items: { key: string; value?: unknown }[];
+          has_more?: boolean;
+        };
+        // Page through the documented KV API.
+        let items = data.items;
+        let more = data.has_more;
+        while (more && items.length) {
+          const next = await db.fetch(
+            "https://storage/kv?prefix=" +
+              encodeURIComponent("members/" + viewer + "/briefs/") +
+              "&after=" +
+              encodeURIComponent(items.at(-1)!.key) +
+              "&limit=1000",
+          );
+          if (!next.ok) throw new Error("Storage unavailable");
+          const p = (await next.json()) as typeof data;
+          items = items.concat(p.items);
+          more = p.has_more;
+        }
+        const latest = items
+          .filter((i) => i.key.split("/").at(-1)! <= berlinDate())
+          .sort((a, b) => b.key.localeCompare(a.key))[0];
+        if (!latest) return json({ brief: null });
+        const stored = await db.fetch(
+          "https://storage/kv/" + encodeURIComponent(latest.key),
+        );
+        if (!stored.ok) throw new Error("Stored brief unavailable");
+        const body = (await stored.json()) as { value: unknown };
+        return json({ brief: validateBrief(body.value) });
+      }
+      if (request.method !== "PUT") return json({ error: "Use PUT" }, 405);
+      if (!env.BRIEF_SYNC_TOKEN)
+        return json(
+          { error: "Sync is not configured: owner must set BRIEF_SYNC_TOKEN" },
+          503,
+        );
+      if (
+        request.headers.get("authorization") !==
+        "Bearer " + env.BRIEF_SYNC_TOKEN
+      )
+        return json({ error: "Invalid bearer token" }, 401);
+      if (!request.headers.get("content-type")?.includes("application/json"))
+        return json({ error: "Use Content-Type: application/json" }, 415);
+      const body = await request.text();
+      if (new TextEncoder().encode(body).length > 512 * 1024)
+        return json({ error: "Brief exceeds 512 KiB" }, 413);
+      let brief;
+      try {
+        brief = validateBrief(JSON.parse(body));
+      } catch (e) {
+        return json(
+          { error: e instanceof Error ? e.message : "Invalid JSON" },
+          400,
+        );
+      }
+      const saved = await db.fetch(key("briefs/" + brief.date), {
+        method: "PUT",
+        body: JSON.stringify(brief),
+      });
+      if (!saved.ok) throw new Error("Brief could not be saved");
+      return json({ ok: true, date: brief.date, viewer_id: viewer });
+    } catch {
+      return json(
+        { error: "The stored brief could not be read or saved. Try again." },
+        500,
+      );
+    }
+  },
+};
