@@ -78,3 +78,46 @@ test("a real brief replaces sample and unreadable stored data has a retry", asyn
   );
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+test("imports a validated private brief, rejects bad JSON, and retains it after reopening", async () => {
+  await settle(() => render(<App />));
+  await settle(() =>
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Import" })[0]!,
+    ),
+  );
+  fireEvent.change(screen.getByLabelText("Brief JSON"), {
+    target: { value: "{}" },
+  });
+  await settle(() =>
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Import" }).at(-1)!,
+    ),
+  );
+  expect(screen.getByText(/Invalid brief/)).toBeTruthy();
+  expect(mock.mock.stores.user.size).toBe(0);
+  const brief = { ...sampleBrief(), summary: "Imported real overview" };
+  fireEvent.change(screen.getByLabelText("Brief JSON"), {
+    target: { value: JSON.stringify(brief) },
+  });
+  await settle(() =>
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Import" }).at(-1)!,
+    ),
+  );
+  expect(screen.getByText("Imported real overview")).toBeTruthy();
+  expect(
+    mock.mock.stores.user.get("briefs/" + brief.date)?.value,
+  ).toMatchObject({ summary: "Imported real overview" });
+  expect(screen.queryByText("Fictional preview")).toBeNull();
+  await settle(() => cleanup());
+  await settle(() => render(<App />));
+  expect(screen.getByText("Imported real overview")).toBeTruthy();
+  expect(
+    mock.mock.calls.some(
+      (c) =>
+        c.op === "backend.fetch" &&
+        (c.args as { path?: string }).path === "/briefs/pull",
+    ),
+  ).toBe(false);
+});

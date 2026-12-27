@@ -12,7 +12,8 @@ import {
   Unplug,
   ListChecks,
 } from "lucide-react";
-import { DeliverySheet } from "./components/delivery";
+import { ImportBriefSheet } from "./components/import-brief";
+import { readImportedBrief } from "./lib/local-briefs";
 import { AppShell } from "./components/navigation";
 import { Screen } from "./components/screen";
 import { List, ListItem, ListSection } from "./components/list";
@@ -63,8 +64,7 @@ export function App() {
     [saving, setSaving] = useState(false),
     [checkError, setCheckError] = useState<string | null>(null);
   const [today, setToday] = useState(berlinDate());
-  const [deliveryOpen, setDeliveryOpen] = useState(false);
-  const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [checkReload, setCheckReload] = useState(0);
   useEffect(() => {
@@ -76,26 +76,14 @@ export function App() {
     setRefreshing(true);
     setCheckReload((n) => n + 1);
     try {
-      // The standalone development mock has no worker. Production always reads the worker.
-      if (import.meta.env.DEV && !comma.supports("backend.fetch")) {
-        setBrief(null);
+      const imported = await readImportedBrief();
+      if (imported) {
+        setBrief(imported);
         return;
       }
-      try {
-        const delivery = await comma.backend.fetch("/briefs/pull", {
-          method: "POST",
-        });
-        const result = (await delivery.json()) as { error?: string };
-        setSyncMessage(
-          delivery.ok
-            ? null
-            : result.error ||
-                "Daily delivery could not be checked. Showing your saved brief.",
-        );
-      } catch {
-        setSyncMessage(
-          "Daily delivery could not be checked. Showing your saved brief.",
-        );
+      if (!comma.supports("backend.fetch")) {
+        setBrief(null);
+        return;
       }
       const response = await comma.backend.fetch("/briefs/latest");
       if (response.status === 501 && import.meta.env.DEV) {
@@ -174,7 +162,14 @@ export function App() {
   function frame(
     title: string,
     children: ReactNode,
-    actions: ReactNode = refresh,
+    actions: ReactNode = (
+      <div className="flex gap-2">
+        <Button variant="ghost" onClick={() => setImportOpen(true)}>
+          Import
+        </Button>
+        {refresh}
+      </div>
+    ),
   ) {
     return (
       <Screen title={title} actions={actions}>
@@ -207,11 +202,16 @@ export function App() {
                 <EmptyState
                   icon={<Sun />}
                   title="Your next day starts here"
-                  description="Your first brief will arrive after the Comma daily assistant syncs your Mac sources."
+                  description="Ask your Comma assistant for a daily brief, then import it here."
                   action={
-                    <Button onClick={() => setSample(true)}>
-                      Explore sample brief
-                    </Button>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <Button onClick={() => setImportOpen(true)}>
+                        Import brief
+                      </Button>
+                      <Button variant="ghost" onClick={() => setSample(true)}>
+                        Explore sample brief
+                      </Button>
+                    </div>
                   }
                 />
                 <ListSection header="What’s coming">
@@ -258,11 +258,6 @@ export function App() {
             {isSample ? " · Sample data" : ""}
           </p>
         </div>
-        {syncMessage ? (
-          <p role="status" className="text-footnote text-muted-foreground">
-            {syncMessage}
-          </p>
-        ) : null}
         <ListSection
           header={
             <span className="flex justify-between">
@@ -471,21 +466,21 @@ export function App() {
         >
           <p className="text-body">
             The Comma daily assistant reads your connected mail and calendar,
-            plus Reminders and Notes when available, then delivers a private
-            daily brief for this app to collect.
+            plus Reminders and Notes when available, then prepares a private
+            daily brief for you to import.
           </p>
           <p className="mt-3 text-body">
             Connect mail and calendar in Comma and keep the daily assistant
-            enabled. Reminders and Notes need a supported Mac connection. Open
-            Delivery to see your connection and delivery path. Refresh to check
-            for a new brief.
+            enabled. Reminders and Notes need a supported Mac connection. Use
+            Import to paste the brief from your assistant. Refresh reloads your
+            saved brief.
           </p>
         </ListSection>
       </>
     ),
     <div className="flex gap-2">
-      <Button variant="ghost" onClick={() => setDeliveryOpen(true)}>
-        Delivery
+      <Button variant="ghost" onClick={() => setImportOpen(true)}>
+        Import
       </Button>
       {refresh}
     </div>,
@@ -515,10 +510,13 @@ export function App() {
           },
         ]}
       />
-      <DeliverySheet
-        open={deliveryOpen}
-        onClose={() => setDeliveryOpen(false)}
-        onRefresh={() => void reload()}
+      <ImportBriefSheet
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={(next) => {
+          setBrief(next);
+          setError(null);
+        }}
       />
     </>
   );
