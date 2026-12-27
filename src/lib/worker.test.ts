@@ -50,6 +50,32 @@ const req = (
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+test("a backend seed is private to its bound member and saved briefs take precedence", async () => {
+  const { env, store } = environment();
+  const seed = { ...sampleBrief(), summary: "Secret-delivered test overview" };
+  env.BRIEF_SEED = JSON.stringify(seed);
+  env.BRIEF_SEED_VIEWER_ID = "thore";
+  const read = (viewer = "thore") => worker.fetch(req("/briefs/latest", viewer), env);
+  expect(await (await read()).json()).toEqual({ brief: seed });
+  expect(await (await read()).json()).toEqual({ brief: seed });
+  expect(store.size).toBe(0);
+  expect(await (await read("another-member")).json()).toEqual({ brief: null });
+  expect((await worker.fetch(new Request("https://app.invalid/briefs/latest"), env)).status).toBe(401);
+  env.BRIEF_SEED = "not JSON";
+  expect((await read()).status).toBe(503);
+  expect(await (await read("another-member")).json()).toEqual({ brief: null });
+  delete env.BRIEF_SEED_VIEWER_ID;
+  expect((await read()).status).toBe(503);
+  env.BRIEF_SEED_VIEWER_ID = "thore";
+  const saved = { ...sampleBrief(), summary: "Saved overview" };
+  await worker.fetch(req("/briefs/sync", "thore", saved), env);
+  expect(await (await read()).json()).toEqual({ brief: saved });
+  store.clear();
+  env.BRIEF_SEED = JSON.stringify({ wrong: true });
+  expect((await read()).status).toBe(503);
+  delete env.BRIEF_SEED;
+  expect(await (await read()).json()).toEqual({ brief: null });
+});
 test("sync validates, upserts by date, isolates members, and refuses unauthorised writes", async () => {
   const { env, store } = environment();
   const b = sampleBrief();

@@ -4,6 +4,23 @@ A private daily dashboard with Today, Timeline, Inbox & Notes, and Sources. Date
 
 ## Shortest path to real data
 
+App management can deliver a brief without a member importing it: set backend
+secret `BRIEF_SEED` to the brief JSON directly (not a filename or envelope), and
+`BRIEF_SEED_VIEWER_ID` to the intended member's host-authenticated app viewer ID.
+Do not guess this ID from an email, a GitHub ID, or a workspace ID. The existing
+`GET /briefs/identity` response and backend `Brief viewer` log provide it. The
+log contains the ID only, never the brief or credentials.
+
+Declare/deploy this backend first; configure both secrets securely before
+publishing that version. If configured after publication, the next open or
+Refresh reads them. `GET /briefs/latest` returns the validated seed only to the
+bound member and only if that member has no saved backend brief. Local imports
+and saved backend briefs retain precedence. Other members receive no seed;
+missing member binding or an invalid seed produces a clear error. The seed is
+read from backend secrets on each request, never embedded in frontend assets,
+written into Git, or auto-copied into shared app storage. Removing the secret
+removes the fallback. This is a one-off delivery, not a daily data pipeline.
+
 1. The daily assistant provides the member with the brief JSON in Comma.
 2. In Next Steps, choose **Import**, paste that JSON, and choose **Import** in the sheet.
 
