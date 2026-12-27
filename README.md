@@ -4,22 +4,35 @@ A private daily dashboard with Today, Timeline, Inbox & Notes, and Sources. Date
 
 ## Shortest path to real data
 
-App management can deliver a brief without a member importing it: set backend
-secret `BRIEF_SEED` to the brief JSON directly (not a filename or envelope), and
-`BRIEF_SEED_VIEWER_ID` to the intended member's host-authenticated app viewer ID.
-Do not guess this ID from an email, a GitHub ID, or a workspace ID. The existing
-`GET /briefs/identity` response and backend `Brief viewer` log provide it. The
-log contains the ID only, never the brief or credentials.
+App management can deliver a brief without import: set backend secret
+`BRIEF_SEED` to the brief JSON directly. `BRIEF_SEED_VIEWER_ID` is optional.
+When set, only that host-authenticated viewer can receive the seed. When unset,
+the first authenticated viewer with no saved backend brief claims it. Local
+imports take precedence and do not call this backend fallback.
 
-Declare/deploy this backend first; configure both secrets securely before
-publishing that version. If configured after publication, the next open or
-Refresh reads them. `GET /briefs/latest` returns the validated seed only to the
-bound member and only if that member has no saved backend brief. Local imports
-and saved backend briefs retain precedence. Other members receive no seed;
-missing member binding or an invalid seed produces a clear error. The seed is
-read from backend secrets on each request, never embedded in frontend assets,
-written into Git, or auto-copied into shared app storage. Removing the secret
-removes the fallback. This is a one-off delivery, not a daily data pipeline.
+A persistent SQLite singleton row atomically reserves ownership, including
+concurrent opens. It holds only the viewer ID. The validated brief is then
+saved under that member's backend key (`members/<viewer>/briefs/<date>`),
+and survives reload, redeployment and removal of the secret. If saving fails,
+the same viewer can retry; other viewers cannot claim it. Saved briefs always
+take precedence. Invalid JSON and unauthenticated requests cannot claim.
+The unbound claim is permanent across secret updates/removal; changing the
+secret does not create another claim. For later delivery use the bound mode
+or the existing import/sync route.
+
+**Privacy:** workspace visibility alone does not identify the owner. Another
+workspace member could claim first. Use the optional viewer binding to prevent
+that, or keep workspace membership restricted until the intended owner claims.
+The request describes a single-member workspace; this task has no membership
+listing tool to independently verify that. Backend keys and the claim row are
+not exposed by any frontend app-storage API or backend listing route. No private
+brief is committed to Git or embedded in frontend assets.
+
+Declare/deploy the backend, configure `BRIEF_SEED` securely, leave
+`BRIEF_SEED_VIEWER_ID` unset for claim-once mode, then publish. The next open or
+Refresh claims and saves it. This is one-off delivery, not a daily pipeline.
+`GET /briefs/identity` and the backend `Brief viewer` log still expose the
+host-provided ID for optional future binding, without logging private content.
 
 1. The daily assistant provides the member with the brief JSON in Comma.
 2. In Next Steps, choose **Import**, paste that JSON, and choose **Import** in the sheet.
