@@ -16,6 +16,8 @@ The browser script exercises the actual UI, including reversible check-offs, all
 
 ## Daily delivery — GitHub pull
 
+**Current delivery blocker (2026-12-27):** the app repository was made public. Both credentials can now read the branches, but this does not establish access to private repositories. Do not commit personal briefs there: the producer now checks `private: true` before any write and refuses a public destination. Restore a private destination with the required credential access before real delivery. No personal brief has been committed by this task.
+
 The daily Comma task can deliver data without a user session: it writes a JSON file to the private GitHub repository using the Workspace's connected GitHub account. When the member opens this app, presses Refresh, returns to it, or leaves it open for five minutes, the app calls its own backend. The backend reads that member's file from GitHub, validates it and upserts the brief into app storage by date. Check-offs remain private Comma user storage. This does not require a public app backend URL.
 
 **App ID:** `acbce786-44da-47a9-9bda-021daf00a487`.

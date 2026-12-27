@@ -51,6 +51,24 @@ const headers = {
   "X-GitHub-Api-Version": "2022-11-28",
   "User-Agent": "Comma-Next-Steps-Delivery",
 };
+// A brief contains private mail/calendar data. Check the destination before any write.
+const repositoryResponse = await fetch(
+  `https://api.github.com/repos/${repository}`,
+  {
+    headers,
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  },
+);
+if (!repositoryResponse.ok)
+  throw Error(
+    `Repository privacy check failed: HTTP ${repositoryResponse.status}`,
+  );
+const repositoryInfo = await repositoryResponse.json();
+if (repositoryInfo.private !== true)
+  throw Error(
+    "Delivery refused: the repository is public. Personal briefs require a private delivery repository.",
+  );
 const url = `https://api.github.com/repos/${repository}/contents/${path}`;
 // SHA guards concurrent deliveries. Retry a conflict using the latest SHA.
 for (let attempt = 0; attempt < 3; attempt++) {
