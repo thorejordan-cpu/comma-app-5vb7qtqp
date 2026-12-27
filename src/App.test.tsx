@@ -8,98 +8,116 @@ import {
 } from "@testing-library/react";
 import { App } from "./App";
 import { createMockComma, type MockComma } from "./comma/mock";
-
+import { sampleBrief, validateBrief } from "./lib/brief";
 let mock: MockComma;
-
 beforeEach(() => {
-  mock = createMockComma({
-    viewer: { id: "v1", name: "Ada", avatarUrl: null, guest: false },
-  });
+  mock = createMockComma();
   Object.defineProperty(globalThis, "comma", {
     value: mock,
     configurable: true,
   });
 });
-
 afterEach(() => {
   cleanup();
   Reflect.deleteProperty(globalThis, "comma");
 });
-
-// The mock answers with promises only, so settling them is the wait.
 const settle = (run: () => void) =>
   act(async () => {
     run();
   });
-
-test("writes a note in a sheet, opens it and deletes it", async () => {
+test("validates sample and rejects malformed dates, duplicate ids and invalid times", () => {
+  expect(validateBrief(sampleBrief()).schema_version).toBe(1);
+  for (const patch of [
+    { date: "2026-02-30" },
+    { focus: [{ ...sampleBrief().focus[0], when: "bad" }] },
+    { focus: [sampleBrief().focus[0], sampleBrief().focus[0]] },
+  ])
+    expect(() => validateBrief({ ...sampleBrief(), ...patch })).toThrow();
+});
+test("shows sample across sections and persists a reversible check-off separately", async () => {
   await settle(() => render(<App />));
-  expect(screen.getByRole("button", { name: "Notes" })).toBeTruthy();
-
-  // The bar's action; the empty list offers the same.
+  expect(screen.getAllByText("Fictional preview").length).toBeGreaterThan(0);
   await settle(() =>
-    fireEvent.click(screen.getAllByRole("button", { name: "New note" })[0]!),
+    fireEvent.click(screen.getByRole("checkbox", { name: /Mark Send Lena/ })),
   );
-  fireEvent.change(screen.getByLabelText("Note"), {
-    target: { value: "Buy milk\nand eggs" },
-  });
-  await settle(() => fireEvent.click(screen.getByRole("button", { name: "Add" })));
-  expect(mock.mock.stores.user.get("notes")?.value).toEqual([
-    expect.objectContaining({ text: "Buy milk\nand eggs" }),
-  ]);
-
-  // The first line is the note's title; the row opens the note.
-  await settle(() => fireEvent.click(screen.getByRole("button", { name: /Buy milk/ })));
-  expect(screen.getByRole("heading", { name: "Buy milk", level: 2 })).toBeTruthy();
-  expect(screen.getByText("and eggs")).toBeTruthy();
+  expect([...mock.mock.stores.user.keys()][0]).toContain("checks/sample/");
   await settle(() =>
-    fireEvent.click(screen.getByRole("button", { name: "Delete note" })),
+    fireEvent.click(screen.getByRole("button", { name: "Timeline" })),
   );
-  await settle(() => fireEvent.click(screen.getByRole("button", { name: "Delete" })));
-  expect(mock.mock.stores.user.get("notes")?.value).toEqual([]);
+  expect(screen.getByText(/135 min free/)).toBeTruthy();
+  await settle(() =>
+    fireEvent.click(screen.getByRole("button", { name: "Inbox & Notes" })),
+  );
+  expect(screen.getByText("Lena Weber")).toBeTruthy();
+  await settle(() =>
+    fireEvent.click(screen.getByRole("button", { name: "Sources" })),
+  );
+  expect(screen.getByText("Four sources. One clearer day.")).toBeTruthy();
 });
 
-test("opens a note kept by an earlier version of the app, which has no date", async () => {
-  mock.mock.stores.user.set("notes", {
-    value: [{ id: "old", text: "Old note\nfrom before" }],
-    version: 1,
-  });
-  await settle(() => render(<App />));
-  await settle(() => fireEvent.click(screen.getByRole("button", { name: /Old note/ })));
-  expect(screen.getByRole("heading", { name: "Old note", level: 2 })).toBeTruthy();
-});
-
-test("keeps a note being written when the frame crosses into the regular size class", async () => {
-  // A frame whose width the test sets: 639px is compact, 640px regular.
-  let width = 639;
-  const listeners = new Set<() => void>();
-  Object.defineProperty(window, "matchMedia", {
+test("a real brief replaces sample and unreadable stored data has a retry", async () => {
+  let brief: unknown = { ...sampleBrief(), summary: "Real daily overview" };
+  mock = createMockComma({ backend: () => Response.json({ brief }) });
+  Object.defineProperty(globalThis, "comma", {
+    value: mock,
     configurable: true,
-    value: (query: string) => ({
-      get matches() {
-        const min = /min-width: (\d+)px/.exec(query);
-        return min ? width >= Number(min[1]) : false;
-      },
-      addEventListener: (_: string, listener: () => void) => listeners.add(listener),
-      removeEventListener: (_: string, listener: () => void) =>
-        listeners.delete(listener),
-    }),
   });
-  try {
-    await settle(() => render(<App />));
-    await settle(() =>
-      fireEvent.click(screen.getAllByRole("button", { name: "New note" })[0]!),
-    );
-    fireEvent.change(screen.getByLabelText("Note"), { target: { value: "Half a thought" } });
+  await settle(() => render(<App />));
+  expect(screen.getByText("Real daily overview")).toBeTruthy();
+  expect(screen.queryByText("Fictional preview")).toBeNull();
+  brief = { broken: true };
+  await settle(() =>
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Refresh brief" })[0]!,
+    ),
+  );
+  expect(screen.getAllByRole("alert").length).toBeGreaterThan(0);
+  brief = sampleBrief();
+  await settle(() =>
+    fireEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]!),
+  );
+  expect(screen.queryByRole("alert")).toBeNull();
+});
 
-    await settle(() => {
-      width = 640;
-      for (const listener of listeners) listener();
-    });
-    expect((screen.getByLabelText("Note") as HTMLTextAreaElement).value).toBe(
-      "Half a thought",
-    );
-  } finally {
-    Reflect.deleteProperty(window, "matchMedia");
-  }
+test("imports a validated private brief, rejects bad JSON, and retains it after reopening", async () => {
+  await settle(() => render(<App />));
+  await settle(() =>
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Import" })[0]!,
+    ),
+  );
+  fireEvent.change(screen.getByLabelText("Brief JSON"), {
+    target: { value: "{}" },
+  });
+  await settle(() =>
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Import" }).at(-1)!,
+    ),
+  );
+  expect(screen.getByText(/Invalid brief/)).toBeTruthy();
+  expect(mock.mock.stores.user.size).toBe(0);
+  const brief = { ...sampleBrief(), summary: "Imported real overview" };
+  fireEvent.change(screen.getByLabelText("Brief JSON"), {
+    target: { value: JSON.stringify(brief) },
+  });
+  await settle(() =>
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Import" }).at(-1)!,
+    ),
+  );
+  expect(screen.getByText("Imported real overview")).toBeTruthy();
+  expect(
+    mock.mock.stores.user.get("briefs/" + brief.date)?.value,
+  ).toMatchObject({ summary: "Imported real overview" });
+  expect(screen.queryByText("Fictional preview")).toBeNull();
+  await settle(() => cleanup());
+  await settle(() => render(<App />));
+  expect(screen.getByText("Imported real overview")).toBeTruthy();
+  expect(
+    mock.mock.calls.some(
+      (c) =>
+        c.op === "backend.fetch" &&
+        (c.args as { path?: string }).path === "/briefs/pull",
+    ),
+  ).toBe(false);
 });

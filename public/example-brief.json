@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-26",
+  "generated_at": "2026-12-26T06:15:00.000Z",
+  "timezone": "Europe/Berlin",
+  "summary": "Reply to Lena before the morning review, then protect the late morning for focused work. The small admin tasks can wait until the afternoon.",
+  "focus": [
+    {
+      "id": "reply",
+      "title": "Send Lena your feedback",
+      "why": "Unblock the proposal before your morning review.",
+      "source": "mail",
+      "when": "2026-12-26T08:00:00.000Z",
+      "priority": 1
+    },
+    {
+      "id": "review",
+      "title": "Prepare for the project review",
+      "why": "Bring the three decisions from your planning note.",
+      "source": "calendar",
+      "when": "2026-12-26T08:30:00.000Z",
+      "priority": 2
+    },
+    {
+      "id": "draft",
+      "title": "Finish the first project outline",
+      "why": "Your quietest window is after the review.",
+      "source": "notes",
+      "when": null,
+      "priority": 3
+    },
+    {
+      "id": "invoice",
+      "title": "Send the outstanding invoice",
+      "why": "Clear the admin before the end of the day.",
+      "source": "reminders",
+      "when": "2026-12-26T15:00:00.000Z",
+      "priority": 4
+    }
+  ],
+  "timeline": [
+    {
+      "id": "followup",
+      "title": "Feedback to Lena",
+      "kind": "email",
+      "start": "2026-12-26T08:00:00.000Z",
+      "end": null,
+      "all_day": false,
+      "location": null
+    },
+    {
+      "id": "meeting",
+      "title": "Project review",
+      "kind": "event",
+      "start": "2026-12-26T08:30:00.000Z",
+      "end": "2026-12-26T09:15:00.000Z",
+      "all_day": false,
+      "location": "Studio / video call"
+    },
+    {
+      "id": "walk",
+      "title": "Lunch with Max",
+      "kind": "event",
+      "start": "2026-12-26T11:30:00.000Z",
+      "end": "2026-12-26T12:30:00.000Z",
+      "all_day": false,
+      "location": "Café around the corner"
+    },
+    {
+      "id": "invoice",
+      "title": "Send the outstanding invoice",
+      "kind": "reminder",
+      "start": "2026-12-26T15:00:00.000Z",
+      "end": null,
+      "all_day": false,
+      "location": null
+    }
+  ],
+  "needs_reply": [
+    {
+      "id": "lena",
+      "from": "Lena Weber",
+      "subject": "Your thoughts on the proposal?",
+      "received_at": "2026-12-26T06:00:00.000Z",
+      "summary": "Lena is ready to move forward and needs your feedback on the revised scope.",
+      "suggested_action": "Reply with your preferred scope and confirm the next milestone."
+    },
+    {
+      "id": "max",
+      "from": "Max Fischer",
+      "subject": "Lunch today",
+      "received_at": "2026-12-26T06:05:00.000Z",
+      "summary": "Max suggested meeting at the café at 12:30.",
+      "suggested_action": "Confirm the café and time."
+    }
+  ],
+  "reminders": [
+    {
+      "id": "invoice",
+      "title": "Send the outstanding invoice",
+      "due": "2026-12-26T15:00:00.000Z",
+      "list": "Work"
+    },
+    {
+      "id": "book",
+      "title": "Book a dentist appointment",
+      "due": null,
+      "list": "Personal"
+    }
+  ],
+  "notes": [
+    {
+      "id": "plan",
+      "title": "Project planning",
+      "snippet": "Decide on scope, milestones and who owns the next draft. Use these three points in the review.",
+      "mentioned_at": "2026-12-26T06:10:00.000Z"
+    }
+  ],
+  "sources": {
+    "mail": {
+      "status": "ok",
+      "count": 12,
+      "last_synced": "2026-12-26T06:15:00.000Z"
+    },
+    "calendar": {
+      "status": "ok",
+      "count": 2,
+      "last_synced": "2026-12-26T06:15:00.000Z"
+    },
+    "reminders": {
+      "status": "ok",
+      "count": 2,
+      "last_synced": "2026-12-26T06:15:00.000Z"
+    },
+    "notes": {
+      "status": "ok",
+      "count": 1,
+      "last_synced": "2026-12-26T06:15:00.000Z"
+    }
+  }
+}

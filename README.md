@@ -1,194 +1,107 @@
-# Comma app template
+# Next Steps
 
-This is the template for Comma apps. An app runs inside Comma (Mac and web),
-in a sandboxed frame. It has no network and no URL of its own. It uses Comma
-through `window.comma`: storage, the viewer, AI chat, Drive and more.
+A private daily dashboard with Today, Timeline, Inbox & Notes, and Sources. Dates/times use Europe/Berlin. The fictional Sample is replaced when a real brief is saved. A stale brief is labelled, and check-offs persist separately per date.
 
-Comma makes a new private repository from this template when you ask it to
-build an app. A coding agent then writes the app and deploys it with the
-station tool `app_deploy`. The rules for the agent are in [AGENTS.md](AGENTS.md).
+## Shortest path to real data
 
-The stack is Node, Vite, TypeScript, React, shadcn/ui, Tailwind CSS and
-lucide-react icons. The shadcn/ui theme follows Comma's colors in light and dark.
+1. The daily assistant provides the member with the brief JSON in Comma.
+2. In Next Steps, choose **Import**, paste that JSON, and choose **Import** in the sheet.
 
-## Develop locally
+No GitHub account settings, app token, member ID, public endpoint, or backend connection is required for import. The app validates the JSON and saves it directly to **`comma.storage.user`**, private to the signed-in viewer and available on their other devices. It keeps one brief per date under `briefs/YYYY-MM-DD`, with optimistic version checks. Same-date imports replace that date; stable action IDs preserve check-offs. The latest non-future imported date is shown on reopening. All screens use the imported data immediately.
 
-```sh
-npm install
-npm run dev     # opens the app with an in-memory mock of window.comma
-npm test        # unit tests with the mock
-npm run build   # dist/index.html (and dist-worker/index.js with a backend)
-```
+Automatic GitHub pulling is disabled. Refresh reloads saved data. If no imported brief exists, the app can still read a brief previously saved through the backend. The app does not automatically call `/briefs/pull`, so an unconfigured GitHub token no longer causes recurring 503 requests.
 
-## Files
+This is a manual handoff, not unattended daily delivery. A supported agent-to-app write tool would be needed to automate the final handoff without a member action. None is documented or available to this task.
 
-| Path                 | Use                                                                                 |
-| -------------------- | ----------------------------------------------------------------------------------- |
-| `comma-app.json`     | Name, capabilities, storage stores and the optional backend.                        |
-| `src/`               | The React frontend. `src/main.tsx` starts it.                                       |
-| `DESIGN.md`          | The design guide: app architecture, size classes, type roles, color, controls.      |
-| `src/components/`    | The app's frame and blocks: sections, screens, split view, sheet, lists, states.    |
-| `src/components/ui/` | shadcn/ui components. Add more with `npx shadcn@latest add <name>`.                 |
-| `src/index.css`      | Tailwind CSS and the shadcn/ui theme, mapped to Comma's `--comma-*` design tokens.  |
-| `src/comma/`         | The Comma SDK (`sdk.ts`) and its local mock (`mock.ts`). Comma updates these files. |
-| `worker/`            | The optional backend (a Cloudflare Worker).                                         |
+## Publication
 
-## `comma-app.json`
+App ID: `acbce786-44da-47a9-9bda-021daf00a487`.
+
+A preview works before publication. App management can publish the ready version with:
 
 ```json
 {
-  "name": "Habit tracker",
-  "description": "Track daily habits.",
-  "icon": "icon.png",
-  "cover": "cover.jpg",
-  "capabilities": ["identity.basic", "ai.chat"],
-  "storage": ["user", "device"],
-  "backend": {
-    "entry": "worker/index.ts",
-    "egress": ["api.open-meteo.com"],
-    "secrets": ["OPEN_METEO_KEY"]
-  }
+  "app_id": "acbce786-44da-47a9-9bda-021daf00a487",
+  "version": 5,
+  "visibility": "workspace"
 }
 ```
 
-- `name`: 1 to 60 characters.
-- `icon`: a PNG, SVG or WebP file in `dist/` (at most 256 KiB). Optional.
-- `cover`: a JPEG, WebP or PNG screenshot of the first screen in `dist/`, for the
-  Apps gallery (at most 160 KiB and 1200 × 1200 pixels; 780 × 585 is enough).
-  Optional. See AGENTS.md for how to make it.
-- `capabilities`: `identity.basic`, `ai.chat`, `web.search`, `chat.draft`, `tasks.create`,
-  `files.pick`, `drive.app_folder`, `calendar.read`, `notifications`,
-  `clipboard.write`, `links.open`, and the device capabilities below.
-- `storage`: `app`, `user`, `device`.
-- `backend`: optional. At most 20 `egress` hosts (no IP addresses, no
-  wildcards) and 20 `secrets` names (`A-Z`, `0-9`, `_`).
+Tool: `im_api.internal.apps.publish`. Read `apps.get` first and use the current version actually returned by deployment. Publication accepts review, merges the deployed source and makes the version live. No owner action in the app UI is needed. Publishing does not by itself supply a public backend URL or configure backend secrets.
 
-## Device capabilities
+## Direct backend sync contract and limitations
 
-Comma runs SDK device operations in the host after the viewer allows them.
-Declared `usb` and `bluetooth` capabilities use browser APIs directly in the
-opaque frame. No separate app domain is required.
+The existing route remains **`PUT /briefs/sync`** with:
 
-| Capability       | SDK                                         | Viewer                      |
-| ---------------- | ------------------------------------------- | --------------------------- |
-| `microphone`     | `comma.microphone.start(onSamples, onEnd?)` | Grants once                 |
-| `camera`         | `comma.camera.capture({ facing? })`         | Takes each photo            |
-| `location`       | `comma.location.current()`                  | Grants once                 |
-| `screen.wake`    | `comma.screen.keepAwake(on)`                | No grant                    |
-| `fullscreen`     | `comma.screen.fullscreen(on)`               | No grant                    |
-| `clipboard.read` | `comma.clipboard.read()`                    | Confirms each read          |
-| `share`          | `comma.share({ title?, text?, url? })`      | Uses the system share sheet |
-| `haptics`        | `comma.haptics(ms or [on, off, on, ...])`   | No grant                    |
-| `midi`           | `comma.midi.start(onMessage, onEnd?)`       | Grants once                 |
-| `usb`            | `navigator.usb`                             | Device chooser              |
-| `bluetooth`      | `navigator.bluetooth`                       | Device chooser              |
+```http
+Authorization: Bearer <BRIEF_SYNC_TOKEN>
+Content-Type: application/json
+```
 
-- USB and Bluetooth device selection needs a user click and a supported browser.
-  Web Bluetooth uses BLE/GATT. WebUSB does not replace Web Serial or WebHID.
-  Check `navigator.usb` or `navigator.bluetooth` before use, rather than `comma.supports(op)`.
-  Device grants belong to the top-level Comma origin. Other apps with that declared
-  capability can access previously authorized devices. A separate iframe origin
-  does not give these browser grants a per-app scope.
-  Electron shows a device chooser and keeps selected device permissions in memory.
-- `microphone.start` calls `onSamples` with mono PCM chunks (`Float32Array`,
-  -1 to 1) at the returned `sampleRate`, without echo cancellation, noise
-  suppression or gain. Call `stop()` on the returned handle when done.
-- `comma.microphone.devices()` lists audio inputs with `id`, `name`, and optional
-  `channelCount` and `sampleRate` ranges (`{ min, max }`). Missing ranges mean
-  the browser did not expose them. They do not identify physical ports. Give
-  an `id` to `microphone.start(onSamples, onEnd, { deviceId })` to record that
-  input; without it, the system default records. The handle's `device` is the
-  input that records. When that input is removed, `onEnd` gets `ended`.
-- `comma.microphone.startChannels(options, onSamples, onEnd?)` records separate
-  input channels. Set `options.channelCount` to the exact input count (1 to 32,
-  within the browser and device limits). Set `deviceId` to select an input.
-  Optional `channels` selects zero-based indices in delivery order, without duplicates.
-  Without `channels`, all input channels are delivered. The callback receives
-  a `Float32Array[]`, one PCM array per selected channel, at the handle's `sampleRate`.
-  The handle also returns `channelCount`, `channels`, `device`, and `stop()`.
-  Unsupported counts fail. The host does not silently mix down to fewer channels.
-  Capability ranges do not guarantee every combination. The browser can resample
-  the input; `sampleRate` describes the delivered PCM, not the device's native rate.
-  This call uses the same microphone grant and lifetime as `start`.
+Body: the brief JSON directly, without an envelope. Example: [`public/example-brief.json`](public/example-brief.json).
 
-  ```ts
-  const recording = await comma.microphone.startChannels(
-    { deviceId, channelCount: 4, channels: [2, 0] },
-    ([thirdInput, firstInput]) => processAudio(thirdInput, firstInput),
-    (reason) => showStopped(reason),
-  );
-  // Later: await recording.stop();
-  ```
+It also requires **`x-comma-viewer` supplied by the authenticated Comma host**. The route derives the member from that header; no GitHub delivery path is used. A cloud caller cannot safely supply an arbitrary viewer ID. Success:
 
-- `comma.microphone.watch(onChange, onEnd?)` returns the current `devices` and
-  calls `onChange` with the new list when an input is connected or removed.
-- `midi.start` returns the input devices and calls `onMessage` with
-  `{ input, data, time }` for each message. System exclusive messages are not
-  sent.
-- `camera.capture` resolves with a JPEG `{ mime, width, height, data }`, or
-  null when the viewer closes the sheet.
-- `screen.fullscreen` and `share` need a click or a key press just before the
-  call. `haptics` resolves `{ played: false }` where the device cannot vibrate.
-- Platforms: Comma web runs all of them where the browser supports them. The
-  Mac app runs all except `location`, `share` and `haptics`. The iOS and
-  Android apps run none of them yet. Check `comma.supports(op)` first.
+```json
+{
+  "ok": true,
+  "date": "YYYY-MM-DD",
+  "viewer_id": "<host-provided app member ID>"
+}
+```
 
-## Decision model
+Responses: 400 invalid JSON/schema, 401 missing viewer or wrong token, 405 wrong method, 413 over 512 KiB, 415 wrong media type, 503 sync secret absent, 500 storage error. Requests upsert one backend brief per member per date under `members/<viewer>/briefs/<date>` in the template's persistent `env.STORAGE` KV API.
 
-Add `ai.chat` to `capabilities` for all AI calls, then call the SDK:
+The documented app-side transport is:
 
 ```ts
-const result = await comma.ai.decide({
-  state: { message: "Schedule a team meeting" },
-  questions: {
-    route: {
-      type: "choice",
-      instructions: "Select the task",
-      criteria: { meeting: "Arrange a meeting", none: "No task" },
-    },
+await comma.backend.fetch("/briefs/sync", {
+  method: "PUT",
+  headers: {
+    Authorization: "Bearer <securely supplied token>",
+    "Content-Type": "application/json",
   },
+  body: JSON.stringify(brief),
 });
-// result.model identifies the model.
-// Narrow result.answers.route by its type before reading choice.
-const route = result.answers.route;
-if (route?.type === "choice") console.log(route.choice);
 ```
 
-One `ai.chat` grant covers all `comma.ai.*` calls, including chat and decisions. Comma bills the viewer's Workspace.
-The model receives only the supplied state. No app backend, API key or conversation history is needed.
-Requests contain 1 to 8 questions and at most 12 KiB of JSON, including the questions.
-`state` can be a string, object or array. Question and choice keys use letters, digits, underscores or hyphens, with at most 64 characters.
+This illustrates the contract; the frontend never receives or stores the sync secret. **No external HTTPS URL or supported cloud agent backend-call tool has been documented or exposed to this task.** `https://app.invalid` is the internal request origin, not a callable server address. A bearer token alone does not establish a signed-in member or expose the worker to the internet. Do not claim a cloud `web.http_request` push works without a supported Comma gateway and authenticated member context.
 
-- `choice`: supply `instructions` and a `criteria` map of 2 to 32 option descriptions.
-  The answer has `choice`, `probabilities_bp` and `confidence_bp`.
-- `noul`: supply `instructions` and optional `criteria: { true: "...", false: "..." }`.
-  The answer has `probability_bp`, the probability that the answer is yes.
-- `score`: supply `instructions` and a `criteria` array of 2 to 10 descriptions, from lowest to highest.
-  The answer has `score_milli`, `probabilities_bp` and `confidence_bp`.
+`GET /briefs/latest` returns `{"brief": <latest brief or null>}` for the signed-in member. `GET /briefs/identity` returns the app-scoped viewer ID and legacy delivery metadata. These endpoints also require Comma's host viewer context.
 
-Probabilities and confidence use basis points: 9,000 means 90%.
-Confidence describes the answer distribution, not correctness or the selected option's probability.
-Scores use 1,000 units per level, starting at zero. With two levels, a score of 800 means 0.8.
-The score distribution uses string keys such as `"0"` and `"1"`.
-Guests receive `signup_required`. Rate limits return `rate_limited`. Missing configuration and provider failures return `unavailable`.
-For local tests, pass `aiDecide: (request) => result` to `createMockComma()` or `installMockComma()`.
-The local mock returns `unavailable` until you supply this handler.
+## Why earlier versions returned 503
 
-## Web search
+The earlier UI automatically called **`POST /briefs/pull`**. That route explicitly returns 503 when **`GITHUB_BRIEFS_TOKEN` is missing**. It is independent of whether a version is live. `BRIEF_SYNC_TOKEN` is a different secret and does not configure GitHub delivery. The automatic call has now been removed.
 
-Add `web.search` to `capabilities`, then call the SDK:
+The preview manifest has declared both names since commit `8ad464c`:
 
-```ts
-const results = await comma.web.search("accessible chart design");
-// Each result has title, url and text fields.
+```json
+"backend": {
+  "entry": "worker/index.ts",
+  "egress": ["api.github.com"],
+  "secrets": ["BRIEF_SYNC_TOKEN", "GITHUB_BRIEFS_TOKEN"]
+}
 ```
 
-The viewer grants access once. Queries go to Exa through Comma's server. No app backend or API key is needed.
-Queries contain 1 to 2,000 characters. Results contain at most five entries, with excerpts of at most 1,200 characters.
-Guests receive `signup_required`. Provider failures return `unavailable`.
-For local tests, pass `webSearch: (query) => results` to `createMockComma()` or `installMockComma()`.
+The optional legacy pull route reads the raw GitHub Contents API for `daily-briefs/<host viewer>/latest.json` on `main` in `thorejordan-cpu/comma-app-5vb7qtqp`. It requires the backend-only `GITHUB_BRIEFS_TOKEN` with Contents: Read-only access. It is not needed for import and is not part of the recommended setup. The producer script `scripts/deliver-brief.mjs` refuses to write to a public repository because briefs contain personal data. No real brief has been committed by this task. The repository became public on 2026-12-27, so it must not be used to hold personal briefs.
 
-## Limits
+## Brief format
 
-- `dist/index.html` at most 8 MiB; the whole `dist/` at most 25 MiB and 2,000 files.
-- The backend at most 3 MiB compressed.
+Required: `schema_version: 1`, a real `date` in YYYY-MM-DD, `generated_at` as ISO8601 with offset, `timezone: "Europe/Berlin"`, a nonempty `summary`, and the arrays `focus`, `timeline`, `needs_reply`, `reminders`, `notes`, plus statuses for all four sources. See the complete example fixture above and `src/lib/brief.ts`.
+
+Unknown fields are tolerated. Optional nullable timestamps, location and list fields can be omitted. `all_day` defaults to false. Arrays allow at most 500 items and require unique IDs within each array. Import accepts at most 512 KiB. Malformed saved data shows an error with retry instead of silently becoming a Sample.
+
+## Build and verify
+
+```sh
+npm install
+npm test
+npm run build
+npm run dev
+CHROMIUM_BIN=/usr/local/bin/comma-chromium node scripts/capture.mjs
+CHROMIUM_BIN=/usr/local/bin/comma-chromium node scripts/check-import-ui.mjs
+```
+
+Tests cover schema validation, worker auth/upserts/isolation, legacy GitHub failures, sample replacement, error recovery, validated private import and persistence after reopening. Browser checks cover all screens, reversible check-offs, phone/tablet/web widths, dark mode and paste-import using fictional fixture data. Screenshots in `public/` contain only fictional data.
+
+Actual private brief preparation and token checks are reported in the Task. Local SDK-mock tests are not evidence of a successful deployed cloud push. The real prepared brief is attached in the Task and saved in that Task's files as `/next-steps/brief-2026-12-26.json`; it is never bundled into the public app source.

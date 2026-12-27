@@ -1,349 +1,621 @@
-import { NotebookPen, Plus, Settings, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
-import { List, ListItem, ListSection } from "@/components/list";
-import { AppShell } from "@/components/navigation";
-import { Screen } from "@/components/screen";
-import { Sheet } from "@/components/sheet";
-import { SplitView } from "@/components/split-view";
-import { EmptyState, ErrorState, LoadingList } from "@/components/state";
-import { useToast } from "@/components/toast";
-import { Button } from "@/components/ui/button";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { comma, CommaError } from "./comma/sdk";
-
-/**
- * The example app, built as DESIGN.md asks: two sections in a tab bar (phone)
- * or a sidebar (iPad, web); Notes is a list and its detail, pushed on a phone
- * and side by side on wider screens; a new note is written in a sheet.
- */
-export function App() {
+  CalendarDays,
+  Check,
+  CheckCheck,
+  Clock3,
+  Inbox,
+  Mail,
+  NotebookPen,
+  RefreshCw,
+  Sun,
+  Unplug,
+  ListChecks,
+} from "lucide-react";
+import { ImportBriefSheet } from "./components/import-brief";
+import { readImportedBrief } from "./lib/local-briefs";
+import { AppShell } from "./components/navigation";
+import { Screen } from "./components/screen";
+import { List, ListItem, ListSection } from "./components/list";
+import { EmptyState, ErrorState, LoadingList } from "./components/state";
+import { Button } from "./components/ui/button";
+import { Badge } from "./components/ui/badge";
+import { Checkbox } from "./components/ui/checkbox";
+import { comma } from "./comma/sdk";
+import {
+  berlinDate,
+  dateLabel,
+  sampleBrief,
+  sources,
+  time,
+  validateBrief,
+  type Brief,
+  type Source,
+} from "./lib/brief";
+const icons = {
+  mail: Mail,
+  calendar: CalendarDays,
+  reminders: ListChecks,
+  notes: NotebookPen,
+};
+const names = {
+  mail: "Mail",
+  calendar: "Calendar",
+  reminders: "Reminders",
+  notes: "Notes",
+};
+function SourceBadge({ source }: { source: Source }) {
+  const Icon = icons[source];
   return (
-    <NotesProvider>
+    <Badge variant="secondary" className="gap-1 font-normal">
+      <Icon className="size-3" />
+      {names[source]}
+    </Badge>
+  );
+}
+const detailTime = (s: string) =>
+  `${dateLabel(berlinDate(new Date(s)))} · ${time(s)}`;
+export function App() {
+  const [brief, setBrief] = useState<Brief | null>(null),
+    [loading, setLoading] = useState(true),
+    [error, setError] = useState<string | null>(null),
+    [sample, setSample] = useState(true);
+  const [done, setDone] = useState<Record<string, boolean>>({}),
+    [saving, setSaving] = useState(false),
+    [checkError, setCheckError] = useState<string | null>(null);
+  const [today, setToday] = useState(berlinDate());
+  const [importOpen, setImportOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [checkReload, setCheckReload] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setToday(berlinDate()), 60000);
+    return () => clearInterval(id);
+  }, []);
+  const reload = useCallback(async () => {
+    setError(null);
+    setRefreshing(true);
+    setCheckReload((n) => n + 1);
+    try {
+      const imported = await readImportedBrief();
+      if (imported) {
+        setBrief(imported);
+        return;
+      }
+      if (!comma.supports("backend.fetch")) {
+        setBrief(null);
+        return;
+      }
+      const response = await comma.backend.fetch("/briefs/latest");
+      if (response.status === 501 && import.meta.env.DEV) {
+        setBrief(null);
+        return;
+      }
+      const body = (await response.json()) as {
+        brief?: unknown;
+        error?: string;
+      };
+      if (response.status !== 200)
+        throw new Error(body.error || "The brief could not be loaded.");
+      setBrief(body.brief ? validateBrief(body.brief) : null);
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : "The brief could not be loaded.",
+      );
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+  useEffect(() => {
+    void reload();
+    const focus = () => void reload();
+    window.addEventListener("focus", focus);
+    const id = setInterval(focus, 300000);
+    return () => {
+      window.removeEventListener("focus", focus);
+      clearInterval(id);
+    };
+  }, [reload]);
+  const data = brief ?? (sample ? sampleBrief() : null),
+    isSample = !brief && !!data;
+  const doneKey = `checks/${isSample ? "sample/" : ""}${data?.date ?? today}`;
+  useEffect(() => {
+    setDone({});
+    setCheckError(null);
+    void comma.storage.user.get<Record<string, boolean>>(doneKey).then(
+      (r) => {
+        if (r?.value && typeof r.value === "object") setDone(r.value);
+      },
+      () =>
+        setCheckError("Saved check-offs could not be loaded. Try refreshing."),
+    );
+  }, [doneKey, checkReload]);
+  async function toggle(id: string) {
+    if (saving) return;
+    setSaving(true);
+    setCheckError(null);
+    try {
+      const stored =
+        await comma.storage.user.get<Record<string, boolean>>(doneKey);
+      const next = { ...stored?.value, [id]: !done[id] };
+      await comma.storage.user.put(doneKey, next, {
+        ifVersion: stored?.version ?? 0,
+      });
+      setDone(next);
+    } catch {
+      setCheckError("Check-off could not be saved. Refresh and try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
+  const refresh = (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label="Refresh brief"
+      disabled={refreshing}
+      onClick={() => void reload()}
+    >
+      <RefreshCw className="size-5" />
+    </Button>
+  );
+  function frame(
+    title: string,
+    children: ReactNode,
+    actions: ReactNode = (
+      <div className="flex gap-2">
+        <Button variant="ghost" onClick={() => setImportOpen(true)}>
+          Import
+        </Button>
+        {refresh}
+      </div>
+    ),
+  ) {
+    return (
+      <Screen title={title} actions={actions}>
+        {loading ? (
+          <LoadingList />
+        ) : error ? (
+          <ErrorState
+            title="Your brief could not be read"
+            detail={error}
+            onRetry={() => void reload()}
+          />
+        ) : (
+          <>
+            {isSample ? (
+              <div className="flex items-center justify-between gap-3 text-footnote text-muted-foreground">
+                <span>
+                  <Badge variant="outline">Sample</Badge> Fictional preview
+                </span>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSample(false)}
+                >
+                  Hide sample
+                </Button>
+              </div>
+            ) : null}
+            {!data ? (
+              <>
+                <EmptyState
+                  icon={<Sun />}
+                  title="Your next day starts here"
+                  description="Ask your Comma assistant for a daily brief, then import it here."
+                  action={
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <Button onClick={() => setImportOpen(true)}>
+                        Import brief
+                      </Button>
+                      <Button variant="ghost" onClick={() => setSample(true)}>
+                        Explore sample brief
+                      </Button>
+                    </div>
+                  }
+                />
+                <ListSection header="What’s coming">
+                  <List>
+                    <ListItem
+                      title="A clear start"
+                      description="A short overview and your most useful next steps."
+                    />
+                    <ListItem
+                      title="Your day, together"
+                      description="Meetings, follow-ups, reminders and useful notes."
+                    />
+                  </List>
+                </ListSection>
+              </>
+            ) : (
+              children
+            )}
+          </>
+        )}
+      </Screen>
+    );
+  }
+  const completed = data?.focus.filter((i) => done[i.id]).length ?? 0;
+  const stale =
+    data &&
+    (data.date !== today || berlinDate(new Date(data.generated_at)) !== today);
+  const todayScreen = frame(
+    "Today",
+    data && (
+      <>
+        <div className="flex flex-col gap-3">
+          <p className="text-subheadline text-muted-foreground">
+            {dateLabel(today)} · Berlin
+          </p>
+          <p className="text-body max-w-prose">{data.summary}</p>
+          <p
+            className={`text-footnote ${stale ? "text-warning" : "text-muted-foreground"}`}
+          >
+            {stale ? "Stale brief · " : ""}
+            {data.date !== today
+              ? `For ${dateLabel(data.date)} · `
+              : ""}Updated {detailTime(data.generated_at)}
+            {isSample ? " · Sample data" : ""}
+          </p>
+        </div>
+        <ListSection
+          header={
+            <span className="flex justify-between">
+              <span>Next steps</span>
+              <span>
+                {completed} of {data.focus.length} done
+              </span>
+            </span>
+          }
+          footer="A small list. One good next step at a time."
+        >
+          {checkError ? (
+            <ErrorState detail={checkError} onRetry={() => void reload()} />
+          ) : null}
+          {data.focus.length ? (
+            <List>
+              {[...data.focus]
+                .sort((a, b) => a.priority - b.priority)
+                .map((item, index) => (
+                  <div
+                    key={item.id}
+                    className="flex items-start gap-3 border-b border-border-subtle p-4 last:border-0"
+                  >
+                    <Checkbox
+                      className="mt-1"
+                      aria-label={`Mark ${item.title} ${done[item.id] ? "not done" : "done"}`}
+                      checked={!!done[item.id]}
+                      disabled={saving}
+                      onCheckedChange={() => void toggle(item.id)}
+                    />
+                    <div className="flex min-w-0 flex-1 flex-col gap-2">
+                      <p
+                        className={`text-body font-medium ${done[item.id] ? "line-through text-muted-foreground" : ""}`}
+                      >
+                        <span className="mr-2 text-footnote text-muted-foreground tabular-nums">
+                          {index + 1}.
+                        </span>
+                        {item.title}
+                      </p>
+                      <p className="text-footnote text-muted-foreground">
+                        {item.why}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <SourceBadge source={item.source} />
+                        {item.when ? (
+                          <span className="text-caption-1 text-muted-foreground tabular-nums">
+                            {time(item.when)}
+                          </span>
+                        ) : null}
+                        {done[item.id] ? (
+                          <span className="text-caption-1 text-success">
+                            Done
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+            </List>
+          ) : (
+            <EmptyState
+              icon={<CheckCheck />}
+              title="Nothing urgent"
+              description="No next steps were included in this brief."
+            />
+          )}
+        </ListSection>
+      </>
+    ),
+  );
+  const timelineScreen = frame(
+    "Timeline",
+    data && (
+      <>
+        <p className="text-subheadline text-muted-foreground">
+          {dateLabel(data.date)} · Berlin
+        </p>
+        <p className="text-body">The commitments. The space between.</p>
+        <DayTimeline brief={data} />
+      </>
+    ),
+  );
+  const inboxScreen = frame(
+    "Inbox & Notes",
+    data && (
+      <>
+        <ListSection header={`Needs your reply · ${data.needs_reply.length}`}>
+          {data.needs_reply.length ? (
+            <List>
+              {data.needs_reply.map((m) => (
+                <div
+                  key={m.id}
+                  className="flex flex-col gap-2 border-b border-border-subtle p-4 last:border-0"
+                >
+                  <div className="flex justify-between gap-3">
+                    <p className="text-headline">{m.from}</p>
+                    <span className="text-caption-1 text-muted-foreground tabular-nums">
+                      {time(m.received_at)}
+                    </span>
+                  </div>
+                  <p className="text-body font-medium">{m.subject}</p>
+                  <p className="text-footnote text-muted-foreground">
+                    {m.summary}
+                  </p>
+                  <div className="flex gap-2 rounded-lg bg-muted p-3">
+                    <Mail className="mt-1 size-4 shrink-0" />
+                    <p className="text-footnote">{m.suggested_action}</p>
+                  </div>
+                </div>
+              ))}
+            </List>
+          ) : (
+            <EmptyState
+              title="Replies are clear"
+              description="No emails need action in this brief."
+            />
+          )}
+        </ListSection>
+        <ListSection header="Reminders & notes">
+          {data.reminders.length + data.notes.length ? (
+            <List>
+              {data.reminders.map((r) => (
+                <ListItem
+                  key={r.id}
+                  leading={<ListChecks className="size-5" />}
+                  title={r.title}
+                  description={[
+                    r.list,
+                    r.due ? detailTime(r.due) : "No due date",
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                />
+              ))}
+              {data.notes.map((n) => (
+                <div
+                  key={n.id}
+                  className="flex gap-3 p-4 border-t border-border-subtle"
+                >
+                  <NotebookPen className="size-5 shrink-0" />
+                  <div className="flex flex-col gap-2">
+                    <p className="text-body font-medium">{n.title}</p>
+                    <p className="text-footnote text-muted-foreground">
+                      {n.snippet}
+                    </p>
+                    {n.mentioned_at ? (
+                      <p className="text-caption-1 text-muted-foreground">
+                        Mentioned {detailTime(n.mentioned_at)}
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              ))}
+            </List>
+          ) : (
+            <EmptyState
+              title="No extra loose ends"
+              description="Reminders and relevant notes will appear here."
+            />
+          )}
+        </ListSection>
+      </>
+    ),
+  );
+  const sourceScreen = frame(
+    "Sources",
+    data && (
+      <>
+        <p className="text-body">Four sources. One clearer day.</p>
+        <ListSection
+          header={isSample ? "Sample source status" : "Latest sync status"}
+        >
+          <List>
+            {sources.map((s) => {
+              const status = data.sources[s];
+              const Icon = icons[s];
+              return (
+                <ListItem
+                  key={s}
+                  leading={<Icon className="size-5" />}
+                  title={names[s]}
+                  description={`${status.count} items · ${status.last_synced ? detailTime(status.last_synced) : "Not synced yet"}`}
+                  trailing={
+                    <Badge
+                      variant="outline"
+                      className={
+                        status.status === "ok" ? "text-success" : "text-warning"
+                      }
+                    >
+                      {status.status === "ok" ? (
+                        <Check className="size-3" />
+                      ) : (
+                        <Unplug className="size-3" />
+                      )}
+                      {status.status === "ok" ? "OK" : "Unavailable"}
+                    </Badge>
+                  }
+                />
+              );
+            })}
+          </List>
+        </ListSection>
+        <ListSection
+          header="How your brief arrives"
+          footer="Your brief is private to your signed-in Comma account. Check-offs stay in this app and never change your Apple apps."
+        >
+          <p className="text-body">
+            The Comma daily assistant reads your connected mail and calendar,
+            plus Reminders and Notes when available, then prepares a private
+            daily brief for you to import.
+          </p>
+          <p className="mt-3 text-body">
+            Connect mail and calendar in Comma and keep the daily assistant
+            enabled. Reminders and Notes need a supported Mac connection. Use
+            Import to paste the brief from your assistant. Refresh reloads your
+            saved brief.
+          </p>
+        </ListSection>
+      </>
+    ),
+    <div className="flex gap-2">
+      <Button variant="ghost" onClick={() => setImportOpen(true)}>
+        Import
+      </Button>
+      {refresh}
+    </div>,
+  );
+  return (
+    <>
       <AppShell
         destinations={[
+          { id: "today", title: "Today", icon: <Sun />, root: todayScreen },
           {
-            id: "notes",
-            title: "Notes",
-            icon: <NotebookPen />,
-            root: <NotesSection />,
+            id: "timeline",
+            title: "Timeline",
+            icon: <Clock3 />,
+            root: timelineScreen,
           },
           {
-            id: "settings",
-            title: "Settings",
-            icon: <Settings />,
-            root: <SettingsScreen />,
+            id: "inbox",
+            title: "Inbox & Notes",
+            icon: <Inbox />,
+            root: inboxScreen,
+          },
+          {
+            id: "sources",
+            title: "Sources",
+            icon: <Unplug />,
+            root: sourceScreen,
           },
         ]}
       />
-    </NotesProvider>
-  );
-}
-
-interface Note {
-  id: string;
-  text: string;
-  /** When it was written. Notes kept by an earlier version of this app have none. */
-  at?: number;
-}
-
-// The viewer's notes, on all their devices: one value in the `user` store.
-const notesKey = "notes";
-
-interface Notes {
-  notes: Note[] | null;
-  error: string | null;
-  viewer: string | null;
-  reload(): void;
-  add(text: string): Promise<boolean>;
-  remove(id: string): Promise<boolean>;
-}
-
-const NotesContext = createContext<Notes | null>(null);
-
-function useNotes(): Notes {
-  const notes = useContext(NotesContext);
-  if (!notes) throw new Error("useNotes needs a <NotesProvider> above it.");
-  return notes;
-}
-
-/** The notes, read once and shared by every screen, so a change shows everywhere at once. */
-function NotesProvider({ children }: { children: ReactNode }) {
-  const [notes, setNotes] = useState<Note[] | null>(null);
-  const [version, setVersion] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [viewer, setViewer] = useState<string | null>(null);
-
-  const report = useCallback((reason: unknown) => {
-    setError(
-      reason instanceof CommaError
-        ? `${reason.code}: ${reason.message}`
-        : String(reason),
-    );
-  }, []);
-
-  const reload = useCallback(() => {
-    setError(null);
-    void comma.storage.user.get<Note[]>(notesKey).then((stored) => {
-      setNotes(stored?.value ?? []);
-      setVersion(stored?.version ?? 0);
-    }, report);
-  }, [report]);
-
-  useEffect(() => {
-    reload();
-    if (comma.supports("viewer"))
-      void comma.viewer().then((found) => setViewer(found.name), report);
-  }, [reload, report]);
-
-  // `ifVersion` refuses a write when another device changed the notes first.
-  const save = useCallback(
-    async (next: Note[]) => {
-      try {
-        const saved = await comma.storage.user.put(notesKey, next, {
-          ifVersion: version,
-        });
-        setNotes(next);
-        setVersion(saved.version);
-        setError(null);
-        return true;
-      } catch (reason) {
-        report(reason);
-        return false;
-      }
-    },
-    [version, report],
-  );
-
-  const value = useMemo<Notes>(
-    () => ({
-      notes,
-      error,
-      viewer,
-      reload,
-      add: (text) =>
-        save([
-          { id: `${Date.now().toString(36)}-${notes?.length ?? 0}`, text, at: Date.now() },
-          ...(notes ?? []),
-        ]),
-      remove: (id) => save((notes ?? []).filter((note) => note.id !== id)),
-    }),
-    [notes, error, viewer, reload, save],
-  );
-  return <NotesContext.Provider value={value}>{children}</NotesContext.Provider>;
-}
-
-/** A note's first line is its title, as in Notes. */
-function titleOf(note: Note | undefined): string {
-  return note?.text.split("\n")[0]?.trim() || "Note";
-}
-
-function dateOf(note: Note): string {
-  if (typeof note.at !== "number" || !Number.isFinite(note.at)) return "";
-  return new Date(note.at).toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
-}
-
-function NotesSection() {
-  const { notes } = useNotes();
-  return (
-    <SplitView
-      list={(open, selected) => <NotesScreen onOpen={open} selected={selected} />}
-      detail={(id, close) => ({
-        title: titleOf(notes?.find((note) => note.id === id)),
-        screen: <NoteScreen id={id} onClose={close} />,
-      })}
-      placeholder={
-        <EmptyState
-          className="border-0"
-          icon={<NotebookPen />}
-          title="No note open"
-          description="Choose a note to read it here."
-        />
-      }
-    />
-  );
-}
-
-function NotesScreen({
-  onOpen,
-  selected,
-}: {
-  onOpen: (id: string) => void;
-  selected: string | null;
-}) {
-  const { notes, error, reload, add } = useNotes();
-  const toast = useToast();
-  const [composing, setComposing] = useState(false);
-  const [draft, setDraft] = useState("");
-
-  async function save() {
-    const text = draft.trim();
-    if (!text) return;
-    if (await add(text)) {
-      setComposing(false);
-      setDraft("");
-      toast("Note added", { tone: "success" });
-    }
-  }
-
-  return (
-    <Screen
-      title="Notes"
-      actions={
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label="New note"
-          className="text-primary hover:text-primary/80"
-          disabled={notes === null}
-          onClick={() => setComposing(true)}
-        >
-          <Plus className="size-5" />
-        </Button>
-      }
-    >
-      {error ? <ErrorState detail={error} onRetry={reload} /> : null}
-      {notes === null ? (
-        <LoadingList />
-      ) : notes.length === 0 ? (
-        <EmptyState
-          icon={<NotebookPen />}
-          title="No notes yet"
-          description="Notes stay with you on every device."
-          action={
-            <Button type="button" onClick={() => setComposing(true)}>
-              New note
-            </Button>
-          }
-        />
-      ) : (
-        <List aria-label="Notes">
-          {notes.map((note) => (
-            <ListItem
-              key={note.id}
-              title={titleOf(note)}
-              description={[dateOf(note), note.text.split("\n").slice(1).join(" ").trim()]
-                .filter(Boolean)
-                .join("  ")}
-              selected={note.id === selected}
-              onClick={() => onOpen(note.id)}
-            />
-          ))}
-        </List>
-      )}
-      <Sheet
-        open={composing}
-        onClose={() => setComposing(false)}
-        title="New note"
-        confirm={{
-          label: "Add",
-          onConfirm: () => void save(),
-          disabled: !draft.trim(),
+      <ImportBriefSheet
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={(next) => {
+          setBrief(next);
+          setError(null);
         }}
-      >
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="note-text">Note</Label>
-          <Textarea
-            id="note-text"
-            autoFocus
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder="The first line is the title"
-          />
-        </div>
-      </Sheet>
-    </Screen>
+      />
+    </>
   );
 }
-
-function NoteScreen({ id, onClose }: { id: string; onClose: () => void }) {
-  const { notes, remove } = useNotes();
-  const toast = useToast();
-  const [confirming, setConfirming] = useState(false);
-  const note = notes?.find((found) => found.id === id);
-
-  async function del() {
-    setConfirming(false);
-    if (await remove(id)) {
-      toast("Note deleted");
-      onClose();
-    }
-  }
-
-  return (
-    <Screen
-      title={titleOf(note)}
-      actions={
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label="Delete note"
-          className="text-primary hover:text-primary/80"
-          disabled={!note}
-          onClick={() => setConfirming(true)}
+function DayTimeline({ brief }: { brief: Brief }) {
+  const rows = [...brief.timeline];
+  // Include time-bound focus follow-ups and reminders if the producer omitted them from timeline.
+  for (const r of brief.reminders)
+    if (
+      r.due &&
+      !rows.some(
+        (t) => t.id === r.id || (t.title === r.title && t.start === r.due),
+      )
+    )
+      rows.push({ id: r.id, title: r.title, kind: "reminder", start: r.due });
+  for (const f of brief.focus)
+    if (
+      f.source === "mail" &&
+      f.when &&
+      !rows.some(
+        (t) => t.id === f.id || (t.kind === "email" && t.start === f.when),
+      )
+    )
+      rows.push({ id: f.id, title: f.title, kind: "email", start: f.when });
+  const allDay = rows.filter((r) => r.all_day),
+    timed = rows
+      .filter((r) => !r.all_day && berlinDate(new Date(r.start)) === brief.date)
+      .sort((a, b) => Date.parse(a.start) - Date.parse(b.start));
+  const chunks: ReactNode[] = [];
+  let cursor: number | null = null;
+  for (const r of timed) {
+    const start = Date.parse(r.start);
+    if (cursor !== null && start - cursor >= 15 * 60000)
+      chunks.push(
+        <div
+          key={"gap-" + r.id}
+          className="flex gap-3 py-4 pl-4 text-muted-foreground"
         >
-          <Trash2 className="size-5" />
-        </Button>
-      }
-    >
-      {note ? (
-        <article className="flex flex-col gap-1 pt-2">
-          {dateOf(note) ? (
-            <p className="text-footnote text-muted-foreground">
-              <time dateTime={new Date(note.at!).toISOString()}>{dateOf(note)}</time>
-            </p>
+          <Clock3 className="size-4" />
+          <span className="text-footnote">
+            {time(new Date(cursor).toISOString())}–{time(r.start)} ·{" "}
+            {Math.round((start - cursor) / 60000)} min free
+          </span>
+        </div>,
+      );
+    chunks.push(
+      <div key={r.id} className="flex gap-4 border-l-2 border-border py-4 pl-4">
+        <div className="w-12 shrink-0 text-footnote tabular-nums">
+          <p className="font-medium">{time(r.start)}</p>
+          {r.end ? (
+            <p className="text-muted-foreground">{time(r.end)}</p>
           ) : null}
-          <h2 className="text-title-2">{titleOf(note)}</h2>
-          <p className="text-body whitespace-pre-wrap">
-            {note.text.split("\n").slice(1).join("\n").trim()}
-          </p>
-        </article>
-      ) : null}
-      <Sheet
-        open={confirming}
-        onClose={() => setConfirming(false)}
-        title="Delete note?"
-        confirm={{ label: "Delete", onConfirm: () => void del(), destructive: true }}
-      >
-        <p className="text-subheadline text-muted-foreground">
-          The note is deleted on every device. This cannot be undone.
-        </p>
-      </Sheet>
-    </Screen>
-  );
-}
-
-function SettingsScreen() {
-  const { notes, viewer } = useNotes();
+        </div>
+        <div className="flex flex-col gap-2">
+          <p className="text-body font-medium">{r.title}</p>
+          <SourceBadge
+            source={
+              r.kind === "event"
+                ? "calendar"
+                : r.kind === "email"
+                  ? "mail"
+                  : "reminders"
+            }
+          />
+          {r.location ? (
+            <p className="text-footnote text-muted-foreground">{r.location}</p>
+          ) : null}
+        </div>
+      </div>,
+    );
+    cursor = Math.max(cursor ?? start, r.end ? Date.parse(r.end) : start);
+  }
   return (
-    <Screen title="Settings">
-      <ListSection header="Account">
-        <List>
-          <ListItem title="Name" trailing={viewer ?? "Guest"} />
-        </List>
-      </ListSection>
-      <ListSection
-        header="About"
-        footer="Your notes are in your own store, synced across your devices."
-      >
-        <List>
-          <ListItem title="Version" trailing={String(comma.app.version)} />
-          <ListItem title="Notes" trailing={String(notes?.length ?? 0)} />
-        </List>
-      </ListSection>
-    </Screen>
+    <div>
+      {allDay.length ? (
+        <ListSection header="All day">
+          <List>
+            {allDay.map((r) => (
+              <ListItem
+                key={r.id}
+                title={r.title}
+                description={r.location ?? undefined}
+              />
+            ))}
+          </List>
+        </ListSection>
+      ) : null}
+      {chunks.length ? (
+        chunks
+      ) : !allDay.length ? (
+        <EmptyState
+          icon={<CalendarDays />}
+          title="An open day"
+          description="No timed commitments in this brief."
+        />
+      ) : null}
+      <p className="mt-4 text-footnote text-muted-foreground">
+        Free gaps are based only on this brief’s timed items.
+      </p>
+    </div>
   );
 }
