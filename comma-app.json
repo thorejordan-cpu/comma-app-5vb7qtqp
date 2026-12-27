@@ -8,6 +8,6 @@
   "backend": {
     "entry": "worker/index.ts",
     "egress": ["api.github.com"],
-    "secrets": ["BRIEF_SYNC_TOKEN", "GITHUB_BRIEFS_TOKEN"]
+    "secrets": ["BRIEF_SYNC_TOKEN", "GITHUB_BRIEFS_TOKEN", "BRIEF_SEED", "BRIEF_SEED_VIEWER_ID"]
   }
 }

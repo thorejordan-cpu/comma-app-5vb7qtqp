@@ -13,6 +13,8 @@ export interface Env {
   STORAGE: { idFromName(name: string): unknown; get(id: unknown): StorageStub };
   BRIEF_SYNC_TOKEN?: string;
   GITHUB_BRIEFS_TOKEN?: string;
+  BRIEF_SEED?: string;
+  BRIEF_SEED_VIEWER_ID?: string;
 }
 const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -85,6 +87,8 @@ export default {
       }
       if (path === "/briefs/latest") {
         if (request.method !== "GET") return json({ error: "Use GET" }, 405);
+        // Setup metadata only. Never log the seed or a saved brief.
+        console.info("Brief viewer", JSON.stringify({ viewer_id: viewer }));
         // ISO day keys sort lexically. Future briefs never hide today's brief.
         const result = await db.fetch(
           "https://storage/kv?prefix=" +
@@ -115,7 +119,19 @@ export default {
         const latest = items
           .filter((i) => i.key.split("/").at(-1)! <= berlinDate())
           .sort((a, b) => b.key.localeCompare(a.key))[0];
-        if (!latest) return json({ brief: null });
+        if (!latest) {
+          if (!env.BRIEF_SEED) return json({ brief: null });
+          if (!env.BRIEF_SEED_VIEWER_ID)
+            return json({ error: "Brief delivery is missing its member binding." }, 503);
+          if (viewer !== env.BRIEF_SEED_VIEWER_ID)
+            return json({ brief: null });
+          try {
+            const seed = validateBrief(JSON.parse(env.BRIEF_SEED));
+            return json({ brief: seed });
+          } catch {
+            return json({ error: "The delivered brief is invalid. Ask your assistant to replace it." }, 503);
+          }
+        }
         const stored = await db.fetch(
           "https://storage/kv/" + encodeURIComponent(latest.key),
         );
