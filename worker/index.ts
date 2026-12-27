@@ -120,17 +120,41 @@ export default {
           .filter((i) => i.key.split("/").at(-1)! <= berlinDate())
           .sort((a, b) => b.key.localeCompare(a.key))[0];
         if (!latest) {
-          if (!env.BRIEF_SEED) return json({ brief: null });
-          if (!env.BRIEF_SEED_VIEWER_ID)
-            return json({ error: "Brief delivery is missing its member binding." }, 503);
-          if (viewer !== env.BRIEF_SEED_VIEWER_ID)
+          // Existing future briefs also make this member ineligible for a seed.
+          if (!env.BRIEF_SEED || items.length) return json({ brief: null });
+          if (env.BRIEF_SEED_VIEWER_ID && viewer !== env.BRIEF_SEED_VIEWER_ID)
             return json({ brief: null });
+          let seed;
           try {
-            const seed = validateBrief(JSON.parse(env.BRIEF_SEED));
-            return json({ brief: seed });
+            seed = validateBrief(JSON.parse(env.BRIEF_SEED));
           } catch {
             return json({ error: "The delivered brief is invalid. Ask your assistant to replace it." }, 503);
           }
+          if (!env.BRIEF_SEED_VIEWER_ID) {
+            // A persistent singleton, not an in-memory lock: concurrent viewers
+            // compete in SQLite. Store only ownership here, never brief contents.
+            const sql = async (query: string, params: unknown[] = []) => {
+              const response = await db.fetch("https://storage/sql", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ query, params }),
+              });
+              if (!response.ok) throw new Error("Seed claim storage unavailable");
+              return await response.json() as { rows: { viewer_id: string }[] };
+            };
+            await sql("CREATE TABLE IF NOT EXISTS brief_seed_claim (id INTEGER PRIMARY KEY CHECK (id = 1), viewer_id TEXT NOT NULL)");
+            await sql("INSERT INTO brief_seed_claim (id, viewer_id) VALUES (1, ?) ON CONFLICT(id) DO NOTHING", [viewer]);
+            const claim = await sql("SELECT viewer_id FROM brief_seed_claim WHERE id = 1");
+            if (claim.rows[0]?.viewer_id !== viewer) return json({ brief: null });
+          }
+          // Save before returning. A failed save keeps the claim reserved for
+          // the same viewer, who can retry; nobody else can take it over.
+          const saved = await db.fetch(key("briefs/" + seed.date), {
+            method: "PUT",
+            body: JSON.stringify(seed),
+          });
+          if (!saved.ok) throw new Error("Seed could not be saved");
+          return json({ brief: seed });
         }
         const stored = await db.fetch(
           "https://storage/kv/" + encodeURIComponent(latest.key),

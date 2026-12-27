@@ -1,8 +1,10 @@
 import { expect, test } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 import worker, { type Env } from "../../worker/index";
 import { sampleBrief } from "./brief";
 function environment() {
   const store = new Map<string, unknown>();
+  const sqlite = new DatabaseSync(":memory:");
   return {
     store,
     env: {
@@ -12,6 +14,11 @@ function environment() {
         get: () => ({
           async fetch(input: string, init?: RequestInit) {
             const url = new URL(input);
+            if (url.pathname === "/sql") {
+              const { query, params } = JSON.parse(String(init?.body));
+              const rows = sqlite.prepare(query).all(...params);
+              return Response.json({ rows });
+            }
             if (url.pathname === "/kv") {
               const prefix = url.searchParams.get("prefix") ?? "";
               return Response.json({
@@ -50,32 +57,61 @@ const req = (
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-test("a backend seed is private to its bound member and saved briefs take precedence", async () => {
+test("bound seed saves privately, reloads without secrets, and preserves saved briefs", async () => {
   const { env, store } = environment();
   const seed = { ...sampleBrief(), summary: "Secret-delivered test overview" };
   env.BRIEF_SEED = JSON.stringify(seed);
   env.BRIEF_SEED_VIEWER_ID = "thore";
   const read = (viewer = "thore") => worker.fetch(req("/briefs/latest", viewer), env);
-  expect(await (await read()).json()).toEqual({ brief: seed });
-  expect(await (await read()).json()).toEqual({ brief: seed });
-  expect(store.size).toBe(0);
   expect(await (await read("another-member")).json()).toEqual({ brief: null });
-  expect((await worker.fetch(new Request("https://app.invalid/briefs/latest"), env)).status).toBe(401);
-  env.BRIEF_SEED = "not JSON";
-  expect((await read()).status).toBe(503);
-  expect(await (await read("another-member")).json()).toEqual({ brief: null });
-  delete env.BRIEF_SEED_VIEWER_ID;
-  expect((await read()).status).toBe(503);
-  env.BRIEF_SEED_VIEWER_ID = "thore";
-  const saved = { ...sampleBrief(), summary: "Saved overview" };
-  await worker.fetch(req("/briefs/sync", "thore", saved), env);
-  expect(await (await read()).json()).toEqual({ brief: saved });
-  store.clear();
-  env.BRIEF_SEED = JSON.stringify({ wrong: true });
-  expect((await read()).status).toBe(503);
+  expect(await (await read()).json()).toEqual({ brief: seed });
+  expect(store.size).toBe(1);
   delete env.BRIEF_SEED;
-  expect(await (await read()).json()).toEqual({ brief: null });
+  expect(await (await read()).json()).toEqual({ brief: seed });
+  const saved = { ...seed, summary: "Saved overview" };
+  await worker.fetch(req("/briefs/sync", "thore", saved), env);
+  env.BRIEF_SEED = "not JSON";
+  expect(await (await read()).json()).toEqual({ brief: saved });
 });
+
+test("unbound seed has exactly one claimant across concurrent opens and reload", async () => {
+  const { env, store } = environment();
+  const seed = { ...sampleBrief(), summary: "Claim-once fixture" };
+  env.BRIEF_SEED = JSON.stringify(seed);
+  const read = (viewer: string) => worker.fetch(req("/briefs/latest", viewer), env);
+  const viewers = ["first", "second", "third"];
+  const results = await Promise.all(viewers.map(async viewer =>
+    ({ viewer, body: await (await read(viewer)).json() })));
+  const winners = results.filter(r => r.body.brief);
+  expect(winners).toHaveLength(1);
+  const winner = winners[0]!.viewer;
+  expect(winners[0]!.body).toEqual({ brief: seed });
+  expect(store.size).toBe(1);
+  delete env.BRIEF_SEED;
+  expect(await (await read(winner)).json()).toEqual({ brief: seed });
+  env.BRIEF_SEED = JSON.stringify({ ...seed, summary: "New secret cannot reset claim" });
+  for (const viewer of viewers.filter(v => v !== winner))
+    expect(await (await read(viewer)).json()).toEqual({ brief: null });
+  // Even deleting the saved brief never releases ownership to another member.
+  store.clear();
+  expect(await (await read(viewers.find(v => v !== winner)!)).json()).toEqual({ brief: null });
+  expect((await read(winner)).status).toBe(200);
+});
+
+test("anonymous, invalid and already-saved viewers cannot consume an unbound claim", async () => {
+  const { env } = environment();
+  env.BRIEF_SEED = "bad JSON";
+  expect((await worker.fetch(req("/briefs/latest", "anonymous"), env)).status).toBe(401);
+  expect((await worker.fetch(req("/briefs/latest", "invalid"), env)).status).toBe(503);
+  const seed = sampleBrief();
+  const saved = { ...seed, summary: "Existing brief" };
+  await worker.fetch(req("/briefs/sync", "saved", saved), env);
+  env.BRIEF_SEED = JSON.stringify(seed);
+  expect(await (await worker.fetch(req("/briefs/latest", "saved"), env)).json()).toEqual({ brief: saved });
+  expect(await (await worker.fetch(req("/briefs/latest", "eligible"), env)).json()).toEqual({ brief: seed });
+  expect(await (await worker.fetch(req("/briefs/latest", "late"), env)).json()).toEqual({ brief: null });
+});
+
 test("sync validates, upserts by date, isolates members, and refuses unauthorised writes", async () => {
   const { env, store } = environment();
   const b = sampleBrief();
